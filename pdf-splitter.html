@@ -1,0 +1,1240 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PDF 拆分工具</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --surface2: #22263a;
+      --border: #2e3347;
+      --accent: #5b7cf6;
+      --accent-hover: #7b95f8;
+      --text: #e2e4f0;
+      --text-muted: #8b90a8;
+      --split-color: #f04040;
+      --split-hover: #ff6060;
+      --success: #3ecf8e;
+      --radius: 10px;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Header ── */
+    header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    header svg { color: var(--accent); flex-shrink: 0; }
+
+    header h1 {
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.3px;
+    }
+
+    header span {
+      margin-left: auto;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    /* ── Main layout ── */
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: row;
+      padding: 24px;
+      gap: 20px;
+      max-width: 1400px;
+      width: 100%;
+      margin: 0 auto;
+      align-items: flex-start;
+    }
+
+    #content-area {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      min-width: 0;
+    }
+
+    /* ── Sidebar ── */
+    #sidebar {
+      display: none;
+      width: 210px;
+      flex-shrink: 0;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      position: sticky;
+      top: 20px;
+      max-height: calc(100vh - 40px);
+      overflow-y: auto;
+    }
+
+    #sidebar.visible { display: flex; flex-direction: column; }
+
+    .sidebar-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      position: sticky;
+      top: 0;
+      background: var(--surface);
+      z-index: 1;
+    }
+
+    #sidebar-empty {
+      padding: 24px 16px;
+      font-size: 12px;
+      color: var(--text-muted);
+      text-align: center;
+      line-height: 1.6;
+    }
+
+    #sidebar-list { padding: 6px 0; }
+
+    .sidebar-item {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 9px 14px 9px 13px;
+      border-left: 3px solid transparent;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    .sidebar-item:hover { background: var(--surface2); }
+
+    .sidebar-item-label {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .sidebar-item-title {
+      font-size: 13px;
+      color: var(--text);
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sidebar-item-range {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    @keyframes page-flash {
+      0%   { outline: 2px solid var(--accent); outline-offset: 2px; }
+      60%  { outline: 2px solid var(--accent); outline-offset: 2px; }
+      100% { outline: none; }
+    }
+
+    .page-thumb-wrap.flash { animation: page-flash 0.8s ease forwards; }
+
+    /* ── Drop zone ── */
+    #dropzone {
+      border: 2px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 48px 24px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.2s;
+      background: var(--surface);
+    }
+
+    #dropzone:hover, #dropzone.drag-over {
+      border-color: var(--accent);
+      background: rgba(91,124,246,0.06);
+    }
+
+    #dropzone svg { color: var(--accent); margin-bottom: 12px; }
+
+    #dropzone p { color: var(--text-muted); font-size: 14px; margin-top: 6px; }
+
+    #dropzone strong { color: var(--text); font-size: 16px; }
+
+    #file-input { display: none; }
+
+    /* ── Controls ── */
+    #controls {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 20px;
+      gap: 16px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    #controls.visible { display: flex; }
+
+    .file-info {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .file-info svg { color: var(--accent); flex-shrink: 0; }
+
+    .file-info-text {
+      min-width: 0;
+    }
+
+    .file-info-text strong {
+      display: block;
+      font-size: 14px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 300px;
+    }
+
+    .file-info-text span {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .divider {
+      width: 1px;
+      height: 36px;
+      background: var(--border);
+    }
+
+    .control-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .control-group label {
+      font-size: 13px;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
+    input[type="number"] {
+      width: 72px;
+      padding: 6px 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+
+    input[type="number"]:focus { border-color: var(--accent); }
+
+    button {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 6px;
+      border: none;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-primary:disabled { opacity: 0.5; cursor: default; }
+
+    .btn-secondary {
+      background: var(--surface2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .btn-secondary:hover { border-color: var(--accent); color: var(--accent); }
+
+    .btn-danger {
+      background: rgba(240,64,64,0.12);
+      color: var(--split-color);
+      border: 1px solid rgba(240,64,64,0.25);
+    }
+
+    .btn-danger:hover { background: rgba(240,64,64,0.2); }
+
+    .btn-secondary:disabled { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
+
+    /* Chapter split tooltip */
+    #chapter-btn-wrap {
+      position: relative;
+      display: inline-flex;
+    }
+    #chapter-btn-wrap[data-tooltip]:hover::after {
+      content: attr(data-tooltip);
+      position: absolute;
+      bottom: calc(100% + 6px);
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--surface2);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      border-radius: 5px;
+      font-size: 12px;
+      white-space: nowrap;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .ml-auto { margin-left: auto; }
+
+    /* ── Split info bar ── */
+    #split-bar {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 20px;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    #split-bar.visible { display: flex; }
+
+    #split-bar .segments {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      flex: 1;
+    }
+
+    .segment-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 10px;
+      border-radius: 20px;
+      font-size: 12px;
+      background: rgba(91,124,246,0.12);
+      border: 1px solid rgba(91,124,246,0.25);
+      color: var(--accent);
+    }
+
+    /* ── Pages grid ── */
+    #pages-section {
+      display: none;
+    }
+
+    #pages-section.visible { display: block; }
+
+    #pages-section h2 {
+      font-size: 13px;
+      color: var(--text-muted);
+      margin-bottom: 16px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    #pages-container {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0;
+      align-items: flex-start;
+    }
+
+    /* Each page cell */
+    .page-cell {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      position: relative;
+    }
+
+    .page-thumb-wrap {
+      position: relative;
+      cursor: pointer;
+      border-radius: 6px;
+      overflow: hidden;
+      border: 2px solid transparent;
+      transition: border-color 0.15s;
+      background: var(--surface2);
+    }
+
+    .page-thumb-wrap:hover { border-color: var(--accent); }
+
+    .page-thumb-wrap.selected { border-color: var(--accent); }
+
+    .page-thumb-wrap canvas {
+      display: block;
+    }
+
+    .page-num {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 6px;
+      margin-bottom: 12px;
+    }
+
+    /* Segment color overlay */
+    .page-thumb-wrap::after {
+      content: attr(data-seg);
+      position: absolute;
+      top: 4px;
+      left: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      background: rgba(0,0,0,0.65);
+      color: #fff;
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    /* Split line between pages */
+    .split-gap {
+      width: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      padding-top: 8px;
+      position: relative;
+      cursor: pointer;
+      height: 120px; /* will be updated by JS */
+    }
+
+    .split-gap:hover .split-line { background: var(--split-hover); opacity: 1; }
+
+    .split-line {
+      width: 3px;
+      height: 80%;
+      border-radius: 2px;
+      background: var(--border);
+      opacity: 0.4;
+      transition: all 0.15s;
+    }
+
+    .split-gap.active .split-line {
+      background: var(--split-color);
+      opacity: 1;
+    }
+
+    .split-gap.active::before {
+      content: '✂';
+      position: absolute;
+      top: 0;
+      font-size: 13px;
+      color: var(--split-color);
+    }
+
+    .split-gap:not(.active):hover::before {
+      content: '✂';
+      position: absolute;
+      top: 0;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+
+    /* ── Progress overlay ── */
+    #progress-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.75);
+      z-index: 100;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+    }
+
+    #progress-overlay.visible { display: flex; }
+
+    #progress-overlay p {
+      font-size: 15px;
+      color: var(--text-muted);
+    }
+
+    .spinner {
+      width: 40px;
+      height: 40px;
+      border: 3px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Toast ── */
+    #toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: var(--success);
+      color: #0a1a10;
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      transform: translateY(80px);
+      opacity: 0;
+      transition: all 0.3s;
+      z-index: 200;
+    }
+
+    #toast.show { transform: translateY(0); opacity: 1; }
+
+    /* Segment color stripes */
+    .seg-stripe-0 { border-top: 3px solid #5b7cf6; }
+    .seg-stripe-1 { border-top: 3px solid #3ecf8e; }
+    .seg-stripe-2 { border-top: 3px solid #f0a040; }
+    .seg-stripe-3 { border-top: 3px solid #f04080; }
+    .seg-stripe-4 { border-top: 3px solid #a040f0; }
+    .seg-stripe-5 { border-top: 3px solid #40c0f0; }
+    .seg-stripe-6 { border-top: 3px solid #f06040; }
+    .seg-stripe-7 { border-top: 3px solid #80f040; }
+  </style>
+</head>
+<body>
+
+<header>
+  <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+    <polyline points="14,2 14,8 20,8"/>
+    <line x1="12" y1="18" x2="12" y2="12"/>
+    <line x1="9" y1="15" x2="15" y2="15"/>
+  </svg>
+  <h1>PDF 拆分工具</h1>
+  <span id="header-info"></span>
+</header>
+
+<main>
+<div id="content-area">
+
+  <!-- Drop zone -->
+  <div id="dropzone">
+    <svg width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+      <polyline points="17,8 12,3 7,8"/>
+      <line x1="12" y1="3" x2="12" y2="15"/>
+    </svg>
+    <strong>点击选择 PDF 文件，或将文件拖放到此处</strong>
+    <p>仅支持 .pdf 格式，文件不会上传到任何服务器</p>
+    <input type="file" id="file-input" accept=".pdf">
+  </div>
+
+  <!-- Controls -->
+  <div id="controls">
+    <div class="file-info">
+      <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+        <polyline points="14,2 14,8 20,8"/>
+      </svg>
+      <div class="file-info-text">
+        <strong id="file-name">—</strong>
+        <span id="file-meta">—</span>
+      </div>
+    </div>
+
+    <div class="divider"></div>
+
+    <!-- Split by count -->
+    <div class="control-group">
+      <label>每</label>
+      <input type="number" id="pages-per-file" value="10" min="1" max="9999">
+      <label>页拆分</label>
+      <button class="btn-secondary" id="btn-auto-split">
+        <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+        </svg>
+        应用
+      </button>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="control-group">
+      <button class="btn-danger" id="btn-clear-splits">
+        <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <polyline points="3,6 5,6 21,6"/><path d="M19,6l-1,14H6L5,6"/><path d="M10,11v6"/><path d="M14,11v6"/>
+        </svg>
+        清除分割点
+      </button>
+    </div>
+
+    <div class="divider"></div>
+
+    <!-- Split by size -->
+    <div class="control-group">
+      <label>按大小</label>
+      <input type="number" id="size-per-file" value="10" min="0.1" max="99999" step="0.1">
+      <label>MB 拆分</label>
+      <button class="btn-secondary" id="btn-size-split">
+        <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <line x1="18" y1="20" x2="18" y2="10"/>
+          <line x1="12" y1="20" x2="12" y2="4"/>
+          <line x1="6" y1="20" x2="6" y2="14"/>
+        </svg>
+        应用
+      </button>
+    </div>
+
+    <div class="divider" id="chapter-divider" style="display:none"></div>
+    <div class="control-group" id="chapter-group" style="display:none">
+      <span id="chapter-btn-wrap">
+        <button class="btn-secondary" id="btn-chapter-split">
+          <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+          </svg>
+          按章节拆分<span id="chapter-count-label"> (<span id="chapter-count">0</span> 章)</span>
+        </button>
+      </span>
+    </div>
+
+    <div class="ml-auto control-group">
+      <button class="btn-primary" id="btn-download" disabled>
+        <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="7,10 12,15 17,10"/>
+          <line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        下载拆分文件
+      </button>
+      <button class="btn-secondary" id="btn-reopen">重新选择</button>
+    </div>
+  </div>
+
+  <!-- Split info bar -->
+  <div id="split-bar">
+    <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" style="color:var(--text-muted);flex-shrink:0">
+      <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+    </svg>
+    <span style="font-size:13px;color:var(--text-muted);white-space:nowrap">当前将拆分为</span>
+    <div class="segments" id="segment-tags"></div>
+  </div>
+
+  <!-- Pages -->
+  <div id="pages-section">
+    <h2 id="pages-title">页面预览</h2>
+    <div id="pages-container"></div>
+  </div>
+
+</div><!-- #content-area -->
+
+<!-- Sidebar -->
+<aside id="sidebar">
+  <div class="sidebar-header">
+    <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+      <circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>
+      <line x1="20" y1="4" x2="8.12" y2="15.88"/>
+      <line x1="14.47" y1="14.48" x2="20" y2="20"/>
+      <line x1="8.12" y1="8.12" x2="12" y2="12"/>
+    </svg>
+    切分位置
+  </div>
+  <div id="sidebar-empty">尚未设置分割点</div>
+  <div id="sidebar-list"></div>
+</aside>
+
+</main>
+
+<!-- Progress -->
+<div id="progress-overlay">
+  <div class="spinner"></div>
+  <p id="progress-text">正在加载…</p>
+</div>
+
+<!-- Toast -->
+<div id="toast"></div>
+
+<script>
+// ─── PDF.js worker ───────────────────────────────────────────────
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+// ─── State ───────────────────────────────────────────────────────
+let pdfDoc = null;       // PDFDocumentProxy
+let pdfBytes = null;     // ArrayBuffer of original file
+let totalPages = 0;
+let splitPoints = new Set();  // page indices AFTER which to split (1-based)
+let chapters = [];             // [{title, page}] sorted by page, 1-based
+const THUMB_WIDTH = 130;
+
+// ─── DOM refs ────────────────────────────────────────────────────
+const dropzone     = document.getElementById('dropzone');
+const fileInput    = document.getElementById('file-input');
+const controls    = document.getElementById('controls');
+const splitBar    = document.getElementById('split-bar');
+const pagesSection = document.getElementById('pages-section');
+const pagesContainer = document.getElementById('pages-container');
+const pagesTitle  = document.getElementById('pages-title');
+const headerInfo  = document.getElementById('header-info');
+const fileName    = document.getElementById('file-name');
+const fileMeta    = document.getElementById('file-meta');
+const segmentTags = document.getElementById('segment-tags');
+const btnAutoSplit     = document.getElementById('btn-auto-split');
+const btnClearSplits   = document.getElementById('btn-clear-splits');
+const btnChapterSplit  = document.getElementById('btn-chapter-split');
+const chapterGroup     = document.getElementById('chapter-group');
+const chapterDivider   = document.getElementById('chapter-divider');
+const chapterBtnWrap   = document.getElementById('chapter-btn-wrap');
+const chapterCountEl   = document.getElementById('chapter-count');
+const chapterCountLabel = document.getElementById('chapter-count-label');
+const sizePerFileInput = document.getElementById('size-per-file');
+const btnSizeSplit     = document.getElementById('btn-size-split');
+const btnDownload  = document.getElementById('btn-download');
+const btnReopen   = document.getElementById('btn-reopen');
+const pagesPerFileInput = document.getElementById('pages-per-file');
+const progressOverlay = document.getElementById('progress-overlay');
+const progressText = document.getElementById('progress-text');
+const toast = document.getElementById('toast');
+const sidebar     = document.getElementById('sidebar');
+const sidebarList = document.getElementById('sidebar-list');
+const sidebarEmpty = document.getElementById('sidebar-empty');
+
+// ─── Drop zone events ────────────────────────────────────────────
+dropzone.addEventListener('click', () => fileInput.click());
+
+dropzone.addEventListener('dragover', e => {
+  e.preventDefault();
+  dropzone.classList.add('drag-over');
+});
+
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag-over'));
+
+dropzone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropzone.classList.remove('drag-over');
+  const file = e.dataTransfer.files[0];
+  if (file && file.type === 'application/pdf') loadFile(file);
+  else showToast('请选择 PDF 文件', true);
+});
+
+fileInput.addEventListener('change', e => {
+  if (e.target.files[0]) loadFile(e.target.files[0]);
+});
+
+btnReopen.addEventListener('click', () => {
+  fileInput.value = '';
+  fileInput.click();
+});
+
+// ─── Auto split by count ─────────────────────────────────────────
+btnAutoSplit.addEventListener('click', () => {
+  const n = parseInt(pagesPerFileInput.value);
+  if (!n || n < 1) return;
+  splitPoints.clear();
+  for (let p = n; p < totalPages; p += n) splitPoints.add(p);
+  renderSplitUI();
+  updateSplitBar();
+  updateDownloadBtn();
+});
+
+// ─── Clear split points ──────────────────────────────────────────
+btnClearSplits.addEventListener('click', () => {
+  splitPoints.clear();
+  renderSplitUI();
+  updateSplitBar();
+  updateDownloadBtn();
+});
+
+// ─── Size split ──────────────────────────────────────────────────
+btnSizeSplit.addEventListener('click', applySizeSplit);
+
+// ─── Chapter split ───────────────────────────────────────────────
+btnChapterSplit.addEventListener('click', applyChapterSplits);
+
+// ─── Download ────────────────────────────────────────────────────
+btnDownload.addEventListener('click', downloadSplitPDFs);
+
+// ─── Load file ───────────────────────────────────────────────────
+async function loadFile(file) {
+  showProgress('正在加载 PDF…');
+  try {
+    const buffer = await file.arrayBuffer();
+    pdfBytes = buffer.slice(0);  // keep a copy for pdf-lib
+    pdfDoc = await pdfjsLib.getDocument({ data: buffer }).promise;
+    totalPages = pdfDoc.numPages;
+
+    fileName.textContent = file.name;
+    fileMeta.textContent = `${totalPages} 页 · ${formatBytes(file.size)}`;
+    headerInfo.textContent = file.name;
+
+    dropzone.style.display = 'none';
+    controls.classList.add('visible');
+    pagesSection.classList.add('visible');
+    splitBar.classList.add('visible');
+    sidebar.classList.add('visible');
+
+    splitPoints.clear();
+    chapters = [];
+    chapterGroup.style.display = 'none';
+    chapterDivider.style.display = 'none';
+    pagesTitle.textContent = `页面预览 (共 ${totalPages} 页，点击页面间的竖线设置分割点)`;
+
+    await renderAllThumbnails();
+    await loadChapters();
+    updateSplitBar();
+    updateDownloadBtn();
+  } catch (err) {
+    console.error(err);
+    showToast('PDF 加载失败，请检查文件格式', true);
+  } finally {
+    hideProgress();
+  }
+}
+
+// ─── Render all thumbnails ───────────────────────────────────────
+async function renderAllThumbnails() {
+  pagesContainer.innerHTML = '';
+
+  // Render pages lazily to keep it smooth
+  const cells = [];
+  for (let i = 1; i <= totalPages; i++) {
+    // Page cell
+    const cell = document.createElement('div');
+    cell.className = 'page-cell';
+    cell.dataset.page = i;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'page-thumb-wrap';
+    wrap.dataset.page = i;
+    wrap.title = `第 ${i} 页`;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = THUMB_WIDTH;
+    canvas.height = Math.round(THUMB_WIDTH * 1.414);  // A4 ratio placeholder
+    canvas.style.width = THUMB_WIDTH + 'px';
+    canvas.style.height = Math.round(THUMB_WIDTH * 1.414) + 'px';
+    wrap.appendChild(canvas);
+
+    const num = document.createElement('div');
+    num.className = 'page-num';
+    num.textContent = i;
+
+    cell.appendChild(wrap);
+    cell.appendChild(num);
+    cells.push({ cell, canvas, pageNum: i });
+
+    pagesContainer.appendChild(cell);
+
+    // Add split gap AFTER each page except the last
+    if (i < totalPages) {
+      const gap = document.createElement('div');
+      gap.className = 'split-gap';
+      gap.dataset.after = i;
+      gap.title = `在第 ${i} 页后分割`;
+      const line = document.createElement('div');
+      line.className = 'split-line';
+      gap.appendChild(line);
+      gap.addEventListener('click', () => toggleSplit(parseInt(gap.dataset.after)));
+      pagesContainer.appendChild(gap);
+    }
+  }
+
+  // Render thumbnails in batches
+  const BATCH = 8;
+  for (let i = 0; i < cells.length; i += BATCH) {
+    const batch = cells.slice(i, i + BATCH);
+    await Promise.all(batch.map(({ canvas, pageNum }) => renderPage(pageNum, canvas)));
+    // Update gap heights based on actual canvas size
+    if (i === 0) updateGapHeights();
+  }
+  updateGapHeights();
+}
+
+async function renderPage(pageNum, canvas) {
+  const page = await pdfDoc.getPage(pageNum);
+  const viewport = page.getViewport({ scale: 1 });
+  const scale = THUMB_WIDTH / viewport.width;
+  const scaled = page.getViewport({ scale });
+
+  canvas.width = scaled.width;
+  canvas.height = scaled.height;
+  canvas.style.width = scaled.width + 'px';
+  canvas.style.height = scaled.height + 'px';
+
+  await page.render({ canvasContext: canvas.getContext('2d'), viewport: scaled }).promise;
+}
+
+function updateGapHeights() {
+  const gaps = pagesContainer.querySelectorAll('.split-gap');
+  const firstCell = pagesContainer.querySelector('.page-cell');
+  if (!firstCell) return;
+  const h = firstCell.getBoundingClientRect().height;
+  gaps.forEach(g => { g.style.height = h + 'px'; });
+}
+
+// ─── Toggle split point ──────────────────────────────────────────
+function toggleSplit(afterPage) {
+  if (splitPoints.has(afterPage)) {
+    splitPoints.delete(afterPage);
+  } else {
+    splitPoints.add(afterPage);
+  }
+  renderSplitUI();
+  updateSplitBar();
+  updateDownloadBtn();
+}
+
+// ─── Reflect split state onto the DOM ───────────────────────────
+function renderSplitUI() {
+  // Update gap lines
+  pagesContainer.querySelectorAll('.split-gap').forEach(gap => {
+    const after = parseInt(gap.dataset.after);
+    gap.classList.toggle('active', splitPoints.has(after));
+  });
+
+  // Color page cells by segment
+  const segs = computeSegments();
+  pagesContainer.querySelectorAll('.page-cell').forEach(cell => {
+    const page = parseInt(cell.dataset.page);
+    const segIdx = segs.findIndex(s => s.includes(page));
+    const wrap = cell.querySelector('.page-thumb-wrap');
+    // Remove old stripe classes
+    wrap.className = wrap.className.replace(/\bseg-stripe-\d\b/g, '').trim();
+    if (segs.length > 1) {
+      wrap.classList.add(`seg-stripe-${segIdx % SEG_COLORS.length}`);
+      wrap.dataset.seg = `#${segIdx + 1}`;
+    } else {
+      delete wrap.dataset.seg;
+    }
+  });
+}
+
+// ─── Compute segments ────────────────────────────────────────────
+function computeSegments() {
+  const sorted = [...splitPoints].sort((a, b) => a - b);
+  const segs = [];
+  let start = 1;
+  for (const after of sorted) {
+    segs.push(range(start, after));
+    start = after + 1;
+  }
+  segs.push(range(start, totalPages));
+  return segs;
+}
+
+function range(start, end) {
+  const arr = [];
+  for (let i = start; i <= end; i++) arr.push(i);
+  return arr;
+}
+
+// ─── Split bar ───────────────────────────────────────────────────
+function updateSplitBar() {
+  const segs = computeSegments();
+  segmentTags.innerHTML = '';
+  segs.forEach((pages, i) => {
+    const tag = document.createElement('span');
+    tag.className = 'segment-tag';
+    const ch = getChapterForStartPage(pages[0]);
+    const label = ch ? ch.title : `文件 ${i+1}`;
+    tag.textContent = pages.length === 1
+      ? `${label}：第 ${pages[0]} 页`
+      : `${label}：第 ${pages[0]}–${pages[pages.length-1]} 页 (${pages.length}页)`;
+    tag.title = label;
+    segmentTags.appendChild(tag);
+  });
+  updateSidebar(segs);
+}
+
+// ─── Sidebar ─────────────────────────────────────────────────────
+const SEG_COLORS = ['#5b7cf6','#3ecf8e','#f0a040','#f04080','#a040f0','#40c0f0','#f06040','#80f040'];
+
+function updateSidebar(segs) {
+  sidebarList.innerHTML = '';
+
+  if (splitPoints.size === 0) {
+    sidebarEmpty.style.display = '';
+    return;
+  }
+  sidebarEmpty.style.display = 'none';
+
+  segs.forEach((pages, i) => {
+    const ch = getChapterForStartPage(pages[0]);
+    const color = SEG_COLORS[i % SEG_COLORS.length];
+
+    const item = document.createElement('div');
+    item.className = 'sidebar-item';
+    item.style.borderLeftColor = color;
+
+    const labelEl = document.createElement('div');
+    labelEl.className = 'sidebar-item-label';
+    labelEl.textContent = `文件 ${i + 1}`;
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'sidebar-item-title';
+    titleEl.textContent = ch ? ch.title : `第 ${pages[0]}–${pages[pages.length - 1]} 页`;
+
+    const rangeEl = document.createElement('div');
+    rangeEl.className = 'sidebar-item-range';
+    rangeEl.textContent = ch
+      ? `第 ${pages[0]}–${pages[pages.length - 1]} 页 · ${pages.length} 页`
+      : `共 ${pages.length} 页`;
+
+    item.appendChild(labelEl);
+    item.appendChild(titleEl);
+    item.appendChild(rangeEl);
+    item.addEventListener('click', () => scrollToPage(pages[0]));
+    sidebarList.appendChild(item);
+  });
+}
+
+function scrollToPage(pageNum) {
+  const cell = pagesContainer.querySelector(`.page-cell[data-page="${pageNum}"]`);
+  if (!cell) return;
+  cell.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const wrap = cell.querySelector('.page-thumb-wrap');
+  if (wrap) {
+    wrap.classList.remove('flash');
+    void wrap.offsetWidth;  // reflow to restart animation
+    wrap.classList.add('flash');
+    wrap.addEventListener('animationend', () => wrap.classList.remove('flash'), { once: true });
+  }
+}
+
+function updateDownloadBtn() {
+  btnDownload.disabled = splitPoints.size === 0;
+}
+
+// ─── Download split PDFs ─────────────────────────────────────────
+async function downloadSplitPDFs() {
+  if (splitPoints.size === 0) return;
+
+  showProgress('正在生成拆分文件…');
+  try {
+    const segs = computeSegments();
+    const origPdfDoc = await PDFLib.PDFDocument.load(pdfBytes);
+    const baseName = (fileName.textContent || 'output').replace(/\.pdf$/i, '');
+
+    for (let i = 0; i < segs.length; i++) {
+      progressText.textContent = `正在生成第 ${i+1} / ${segs.length} 个文件…`;
+      const pages = segs[i];
+      const newPdf = await PDFLib.PDFDocument.create();
+      const indices = pages.map(p => p - 1);  // 0-based
+      const copied = await newPdf.copyPages(origPdfDoc, indices);
+      copied.forEach(page => newPdf.addPage(page));
+
+      const bytes = await newPdf.save();
+      const ch = getChapterForStartPage(pages[0]);
+      const chLabel = ch ? sanitizeFilename(ch.title) : String(i+1).padStart(2,'0');
+      triggerDownload(bytes, `${baseName}_${String(i+1).padStart(2,'0')}_${chLabel}_p${pages[0]}-p${pages[pages.length-1]}.pdf`);
+
+      // Small delay to avoid browser blocking multiple downloads
+      if (i < segs.length - 1) await delay(300);
+    }
+
+    showToast(`已生成 ${segs.length} 个文件`);
+  } catch (err) {
+    console.error(err);
+    showToast('生成失败：' + err.message, true);
+  } finally {
+    hideProgress();
+  }
+}
+
+// ─── Split by file size ──────────────────────────────────────────
+async function applySizeSplit() {
+  const targetMB = parseFloat(sizePerFileInput.value);
+  if (!targetMB || targetMB <= 0) return;
+  const targetBytes = targetMB * 1024 * 1024;
+
+  showProgress('正在加载文件…');
+  try {
+    const origDoc = await PDFLib.PDFDocument.load(pdfBytes);
+    const newSplitPoints = new Set();
+    let chunkStart = 1;  // 1-based
+
+    while (chunkStart <= totalPages) {
+      progressText.textContent =
+        `正在计算切分点… (已处理 ${chunkStart - 1} / ${totalPages} 页)`;
+
+      const remaining = totalPages - chunkStart + 1;
+      let lo = 1, hi = remaining, maxFit = 1;
+
+      while (lo <= hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        const indices = Array.from({ length: mid }, (_, k) => chunkStart - 1 + k);
+        const size = await measurePdfSize(origDoc, indices);
+        if (size <= targetBytes) {
+          maxFit = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+
+      const chunkEnd = chunkStart + maxFit - 1;
+      if (chunkEnd < totalPages) newSplitPoints.add(chunkEnd);
+      chunkStart = chunkEnd + 1;
+    }
+
+    splitPoints = newSplitPoints;
+    renderSplitUI();
+    updateSplitBar();
+    updateDownloadBtn();
+    const total = newSplitPoints.size + 1;
+    showToast(`已按 ${targetMB} MB 切分，共 ${total} 个文件`);
+  } catch (err) {
+    console.error(err);
+    showToast('计算失败：' + err.message, true);
+  } finally {
+    hideProgress();
+  }
+}
+
+async function measurePdfSize(origDoc, pageIndices) {
+  const testDoc = await PDFLib.PDFDocument.create();
+  const pages = await testDoc.copyPages(origDoc, pageIndices);
+  pages.forEach(p => testDoc.addPage(p));
+  const bytes = await testDoc.save();
+  return bytes.byteLength;
+}
+
+function triggerDownload(bytes, name) {
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+// ─── Chapter detection ───────────────────────────────────────────
+async function loadChapters() {
+  chapters = [];
+  try {
+    const outline = await pdfDoc.getOutline();
+    if (outline && outline.length > 0) {
+      for (const item of outline) {
+        const page = await resolveOutlinePage(item);
+        if (page !== null) {
+          chapters.push({ title: item.title || `章节 ${chapters.length + 1}`, page });
+        }
+      }
+      chapters.sort((a, b) => a.page - b.page);
+      chapters = chapters.filter((c, i) => i === 0 || c.page !== chapters[i - 1].page);
+    }
+  } catch (e) {
+    console.warn('outline parse error', e);
+  }
+
+  chapterGroup.style.display = '';
+  chapterDivider.style.display = '';
+
+  if (chapters.length > 1) {
+    chapterCountEl.textContent = chapters.length;
+    chapterCountLabel.style.display = '';
+    btnChapterSplit.disabled = false;
+    chapterBtnWrap.removeAttribute('data-tooltip');
+  } else {
+    chapterCountLabel.style.display = 'none';
+    btnChapterSplit.disabled = true;
+    chapterBtnWrap.setAttribute('data-tooltip', '当前pdf无章节目录');
+  }
+}
+
+async function resolveOutlinePage(item) {
+  if (!item.dest) return null;
+  let dest = item.dest;
+  if (typeof dest === 'string') {
+    try { dest = await pdfDoc.getDestination(dest); } catch { return null; }
+  }
+  if (!Array.isArray(dest) || !dest[0]) return null;
+  try {
+    const idx = await pdfDoc.getPageIndex(dest[0]);
+    return idx + 1;
+  } catch { return null; }
+}
+
+function applyChapterSplits() {
+  if (chapters.length < 2) return;
+  splitPoints.clear();
+  for (let i = 1; i < chapters.length; i++) {
+    if (chapters[i].page > 1) splitPoints.add(chapters[i].page - 1);
+  }
+  renderSplitUI();
+  updateSplitBar();
+  updateDownloadBtn();
+}
+
+function getChapterForStartPage(startPage) {
+  // Find the last chapter whose page <= startPage
+  let match = null;
+  for (const ch of chapters) {
+    if (ch.page <= startPage) match = ch;
+    else break;
+  }
+  return match;
+}
+
+function sanitizeFilename(s) {
+  return s.replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, '_').slice(0, 40);
+}
+
+// ─── Helpers ─────────────────────────────────────────────────────
+function showProgress(msg) {
+  progressText.textContent = msg;
+  progressOverlay.classList.add('visible');
+}
+
+function hideProgress() {
+  progressOverlay.classList.remove('visible');
+}
+
+function showToast(msg, isError = false) {
+  toast.textContent = msg;
+  toast.style.background = isError ? 'var(--split-color)' : 'var(--success)';
+  toast.style.color = isError ? '#fff' : '#0a1a10';
+  toast.classList.add('show');
+  setTimeout(() => toast.classList.remove('show'), 2800);
+}
+
+function formatBytes(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1024*1024) return (n/1024).toFixed(1) + ' KB';
+  return (n/1024/1024).toFixed(1) + ' MB';
+}
+
+function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
+</script>
+</body>
+</html>

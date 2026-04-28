@@ -36,5 +36,4 @@ open pdf-splitter.html
 
 ```
 pdf-splitter.html   # 主工具（单文件，开箱即用）
-pdf-splitter-v01.html  # 早期版本（仅按页数拆分）
 ```
